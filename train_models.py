@@ -15,6 +15,7 @@ Runs the complete machine learning workflow (Steps 1 to 5 of the brief):
 Run it with:   python train_models.py
 """
 
+import json
 import warnings
 from pathlib import Path
 
@@ -59,6 +60,9 @@ BASE_DIR = Path(__file__).parent
 DATA_FILE = BASE_DIR / "data" / "processed.cleveland.data"
 FIGURE_DIR = BASE_DIR / "figures"
 MODEL_FILE = BASE_DIR / "model" / "cardiocheck_model.joblib"
+# The settings GridSearchCV found are saved here, so the web app can reuse
+# them instead of repeating the slow search every time it starts.
+BEST_PARAMS_FILE = BASE_DIR / "best_rf_params.json"
 
 RANDOM_STATE = 42  # fixed seed so the results are the same on every run
 TEST_SIZE = 0.20   # 80% training, 20% testing
@@ -162,7 +166,6 @@ def tune_random_forest(X_train, y_train):
         param_grid,
         cv=folds,
         scoring="f1",  # F1 balances catching sick patients against false alarms
-        n_jobs=-1,
     )
     search.fit(X_train, y_train)
     return search
@@ -272,8 +275,11 @@ def save_figure(fig, filename):
 # --------------------------------------------------------------------------
 # Run the whole workflow
 # --------------------------------------------------------------------------
-def train_everything(make_plots=True, verbose=True):
-    """Run Steps 1 to 5 and return everything the web app needs."""
+def train_everything(make_plots=True, verbose=True, reuse_tuning=False):
+    """Run Steps 1 to 5 and return everything the web app needs.
+
+    reuse_tuning=True skips the slow GridSearchCV and builds the tuned Random
+    Forest from the settings saved in best_rf_params.json (used by the app)."""
     say = print if verbose else (lambda *args, **kwargs: None)
 
     # ---- Step 1: preprocessing -------------------------------------------
@@ -296,17 +302,22 @@ def train_everything(make_plots=True, verbose=True):
     pipelines = {name: build_pipeline(model) for name, model in get_models().items()}
     cv_results = cross_validate_models(pipelines, X_train, y_train)
 
-    search = tune_random_forest(X_train, y_train)
+    if reuse_tuning and BEST_PARAMS_FILE.exists():
+        best_params = json.loads(BEST_PARAMS_FILE.read_text())
+    else:
+        best_params = tune_random_forest(X_train, y_train).best_params_
     tuned_name = "Random Forest (tuned)"
-    pipelines[tuned_name] = search.best_estimator_
+    tuned_forest = build_pipeline(RandomForestClassifier(random_state=RANDOM_STATE))
+    tuned_forest.set_params(**best_params)
+    pipelines[tuned_name] = tuned_forest
     cv_results.loc[tuned_name] = cross_validate_models(
-        {tuned_name: search.best_estimator_}, X_train, y_train
+        {tuned_name: tuned_forest}, X_train, y_train
     ).loc[tuned_name]
 
     say("\nSTEP 2: 5-FOLD CROSS-VALIDATION (training set)")
     say(cv_results.round(3).to_string())
     say("\nBest Random Forest settings found by GridSearchCV:")
-    say(search.best_params_)
+    say(best_params)
 
     # ---- Train every model on the full training set -----------------------
     for pipeline in pipelines.values():
@@ -343,7 +354,7 @@ def train_everything(make_plots=True, verbose=True):
         "test_results": test_results,
         "confusion_matrices": matrices,
         "feature_importance": importance,
-        "best_params": search.best_params_,
+        "best_params": best_params,
         "X_test": X_test,
         "y_test": y_test,
     }
@@ -353,5 +364,6 @@ if __name__ == "__main__":
     results = train_everything()
     MODEL_FILE.parent.mkdir(exist_ok=True)
     joblib.dump(results, MODEL_FILE)
+    BEST_PARAMS_FILE.write_text(json.dumps(results["best_params"], indent=2))
     print(f"\nFigures saved in: {FIGURE_DIR}")
     print(f"Model saved in:   {MODEL_FILE}")

@@ -75,7 +75,7 @@ def load_results():
         return joblib.load(MODEL_FILE)
     except Exception:
         # No saved model yet (or it was saved by a different library version).
-        results = train_everything(make_plots=False, verbose=False)
+        results = train_everything(make_plots=False, verbose=False, reuse_tuning=True)
         MODEL_FILE.parent.mkdir(exist_ok=True)
         joblib.dump(results, MODEL_FILE)
         return results

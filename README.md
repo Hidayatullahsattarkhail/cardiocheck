@@ -16,7 +16,7 @@ Machine Learning, Assignment 3 / CCP Project (BS AI F24 Red)
 
 ## Online demo
 
-Add your streamlit.app link here after deploying.
+https://cardiocheck-hidayatullah.streamlit.app
 
 ## How to run
 
